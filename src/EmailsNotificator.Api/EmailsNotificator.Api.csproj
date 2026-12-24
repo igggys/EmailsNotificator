@@ -19,6 +19,10 @@
     <PackageReference Include="Swashbuckle.AspNetCore" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Contains the public sample key and client: must not reach a server -->
+    <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+  <ItemGroup>
     <Folder Include="logs\" />
   </ItemGroup>
 </Project>

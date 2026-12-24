@@ -127,6 +127,36 @@ Add the hash to `ServiceAuth:Clients` together with `ClientId` and `Scopes`, and
 dotnet ef database update --context EmailsDbContext --project src/EmailsNotificator.Infrastructure --startup-project src/EmailsNotificator.Api
 ```
 
+## Deployment (GitHub Actions)
+
+`.github/workflows/deploy.yml` builds the solution and runs the tests on every push and pull request to `main`. After a push to `main` (or a manual run) it also applies the migrations, uploads the service to MonsterASP.NET with Web Deploy and waits for `/health/ready`. The site is stopped during the upload; the `logs` folder on the server is kept, other files that are not part of the application are deleted.
+
+1. In the hosting control panel: **Websites → site → Deploy**, enable **WebDeploy**. In the database settings, enable **Remote access**: the migrations are applied from GitHub.
+2. In **Scripting → Environment variables** of the site, add:
+
+| Variable | Value |
+|---|---|
+| `ConnectionStrings__EmailsDb` | The **Local access** connection string from the control panel |
+| `ServiceAuth__SigningKey` | Random Base64 key, at least 32 bytes |
+| `ServiceAuth__Clients__0__ClientId` | Name of the calling service |
+| `ServiceAuth__Clients__0__SecretHash` | Hash of its secret (see "Adding a client service") |
+| `ServiceAuth__Clients__0__Scopes__0` | `emails.send` |
+| `ServiceAuth__Clients__0__Scopes__1` | `emails.read` |
+| `Smtp__Username`, `Smtp__FromAddress` | Gmail address |
+| `Smtp__Password` | App password without spaces |
+
+3. In the GitHub repository, **Settings → Secrets and variables → Actions**:
+
+| Kind | Name | Value |
+|---|---|---|
+| Secret | `DEPLOY_PASSWORD` | Web Deploy password |
+| Secret | `DATABASE_CONNECTION_STRING` | The **Remote access** connection string |
+| Variable | `DEPLOY_SITE` | Site ID, `siteXXXXX` |
+
+Add `DEPLOY_SITE` last: deployment is skipped until it is set. Then start the workflow: **Actions → Build and deploy → Run workflow**.
+
+On the Free plan the site is stopped after 3 hours without requests, and queued emails wait until the next request. Either let a monitoring service call `/health/live` regularly or use AlwaysRunning (Premium).
+
 ## Tests
 
 ```powershell

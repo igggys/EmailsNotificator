@@ -1,0 +1,74 @@
+name: Build and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - run: dotnet build EmailsNotificator.slnx -c Release
+      - run: dotnet test EmailsNotificator.slnx -c Release --no-build
+
+  # Runs only for main, and only after the DEPLOY_SITE repository variable has been set.
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY_SITE != ''
+    runs-on: windows-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: https://${{ vars.DEPLOY_SITE }}.siteasp.net/health/ready
+    # Never interrupt a deployment: it could leave the site stopped.
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Publish
+        run: dotnet publish src/EmailsNotificator.Api -c Release -o publish
+
+      - name: Apply database migrations
+        env:
+          ConnectionStrings__EmailsDb: ${{ secrets.DATABASE_CONNECTION_STRING }}
+        run: |
+          if (-not $env:ConnectionStrings__EmailsDb) { throw 'The DATABASE_CONNECTION_STRING secret is not set.' }
+          dotnet tool restore
+          dotnet ef database update --context EmailsDbContext --configuration Release --project src/EmailsNotificator.Infrastructure --startup-project src/EmailsNotificator.Api
+
+      - name: Upload to the hosting
+        env:
+          DEPLOY_PASSWORD: ${{ secrets.DEPLOY_PASSWORD }}
+        run: ./.github/deploy.ps1 -Source publish -Site '${{ vars.DEPLOY_SITE }}'
+
+      - name: Check that the service works
+        run: |
+          $url = 'https://${{ vars.DEPLOY_SITE }}.siteasp.net/health/ready'
+          foreach ($attempt in 1..12) {
+            try { $status = (Invoke-WebRequest $url -SkipHttpErrorCheck -TimeoutSec 60).StatusCode }
+            catch { $status = $_.Exception.Message }
+            Write-Host "Attempt ${attempt}: $status"
+            if ($status -eq 200) { exit 0 }
+            Start-Sleep -Seconds 10
+          }
+          throw "The service did not become ready. Check the environment variables in the hosting control panel."
