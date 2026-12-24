@@ -26,15 +26,15 @@ jobs:
       - run: dotnet build EmailsNotificator.slnx -c Release
       - run: dotnet test EmailsNotificator.slnx -c Release --no-build
 
-  # Runs only for main, and only after the DEPLOY_SITE repository variable has been set.
+  # Runs only for main, and only after the DEPLOY_SITE and DEPLOY_URL repository variables have been set.
   deploy:
     needs: test
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY_SITE != ''
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY_SITE != '' && vars.DEPLOY_URL != ''
     runs-on: windows-latest
     timeout-minutes: 20
     environment:
       name: production
-      url: https://${{ vars.DEPLOY_SITE }}.siteasp.net/health/ready
+      url: ${{ vars.DEPLOY_URL }}/health/ready
     # Never interrupt a deployment: it could leave the site stopped.
     concurrency:
       group: production
@@ -63,7 +63,7 @@ jobs:
 
       - name: Check that the service works
         run: |
-          $url = 'https://${{ vars.DEPLOY_SITE }}.siteasp.net/health/ready'
+          $url = '${{ vars.DEPLOY_URL }}/health/ready'
           foreach ($attempt in 1..12) {
             try { $status = (Invoke-WebRequest $url -SkipHttpErrorCheck -TimeoutSec 60).StatusCode }
             catch { $status = $_.Exception.Message }

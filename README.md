@@ -152,8 +152,9 @@ dotnet ef database update --context EmailsDbContext --project src/EmailsNotifica
 | Secret | `DEPLOY_PASSWORD` | Web Deploy password |
 | Secret | `DATABASE_CONNECTION_STRING` | The **Remote access** connection string |
 | Variable | `DEPLOY_SITE` | Site ID, `siteXXXXX` |
+| Variable | `DEPLOY_URL` | Public address of the site without a trailing slash, for example `https://name.tryasp.net` |
 
-Add `DEPLOY_SITE` last: deployment is skipped until it is set. Then start the workflow: **Actions → Build and deploy → Run workflow**.
+Add the variables last: deployment is skipped until both are set. Then start the workflow: **Actions → Build and deploy → Run workflow**.
 
 On the Free plan the site is stopped after 3 hours without requests, and queued emails wait until the next request. Either let a monitoring service call `/health/live` regularly or use AlwaysRunning (Premium).
 
