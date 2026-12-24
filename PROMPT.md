@@ -1,105 +1,105 @@
-Ты Senior C# разработчик. Создай с нуля enterprise-решение EmailsNotificator: сервис принимает от других сервисов запросы на отправку писем, сохраняет их в MS SQL Server и отправляет в фоне через SMTP. Неудачные отправки повторяет.
+You are a Senior C# developer. Create an enterprise solution named EmailsNotificator from scratch: a service that accepts email sending requests from other services, stores them in MS SQL Server and sends them in the background over SMTP. Failed deliveries are retried.
 
-Весь текст в проекте (комментарии, сообщения, логи, Swagger, тесты, README) на английском. Со мной общайся на русском.
+All text in the project (comments, messages, logs, Swagger, tests, README) must be in English. Communicate with me in Russian.
 
-## Технологии
-- .NET 10, C# 14, ASP.NET Core с контроллерами, EF Core 10 (SQL Server), MailKit, Serilog, Swashbuckle, JWT Bearer, AspNetCore.HealthChecks.UI, xUnit, Microsoft.AspNetCore.Mvc.Testing.
-- SQL Server: <SQL_SERVER>, база EmailsNotificatorDb, Windows-авторизация. База с таким именем уже может существовать: проверь это и не меняй чужие данные.
-- Формат решения .slnx. Общие настройки в Directory.Build.props: nullable, implicit usings, TreatWarningsAsErrors. Версии пакетов в Directory.Packages.props, с закреплением транзитивных. Пакетов с известными уязвимостями быть не должно.
-- Общие файлы из корня добавь в решение в папку Solution Items.
+## Technologies
+- .NET 10, C# 14, ASP.NET Core with controllers, EF Core 10 (SQL Server), MailKit, Serilog, Swashbuckle, JWT Bearer, AspNetCore.HealthChecks.UI, xUnit, Microsoft.AspNetCore.Mvc.Testing.
+- SQL Server: <SQL_SERVER>, database EmailsNotificatorDb, Windows authentication. A database with this name may already exist: check for it and do not change data that is not yours.
+- Solution format: .slnx. Shared settings go in Directory.Build.props: nullable, implicit usings, TreatWarningsAsErrors. Package versions go in Directory.Packages.props, with transitive pinning. There must be no packages with known vulnerabilities.
+- Add the shared files from the root to the solution in a Solution Items folder.
 
-## Проекты (DDD)
+## Projects (DDD)
 src:
-- Domain: агрегат, value objects, интерфейс репозитория. Без внешних зависимостей.
-- Options: все модели настроек из appsettings.json и их проверка. Ссылается только на Domain, не зависит от MailKit.
-- Application: сценарии и абстракции. Ссылается на Domain и Options.
-- Infrastructure: EF Core, миграции, SMTP, фоновый процесс, проверки состояния. Ссылается на Application.
-- Presentation: все модели запросов и ответов API. Ссылается на Application.
-- Api: контроллеры, авторизация, Swagger, запуск. Ссылается на Infrastructure и Presentation.
+- Domain: the aggregate, value objects, the repository interface. No external dependencies.
+- Options: all settings models for appsettings.json and their validation. References only Domain and does not depend on MailKit.
+- Application: use cases and abstractions. References Domain and Options.
+- Infrastructure: EF Core, migrations, SMTP, the background process, health checks. References Application.
+- Presentation: all API request and response models. References Application.
+- Api: controllers, authorization, Swagger, startup. References Infrastructure and Presentation.
 
 tests:
 - EmailsNotificator.Tests.
 
-Имена проектов с префиксом "EmailsNotificator.". Модели Application наружу не отдавай, для ответов API используй модели Presentation. Не добавляй лишних абстракций и библиотек вроде MediatR и AutoMapper.
+Project names have the "EmailsNotificator." prefix. Do not expose Application models: use Presentation models for API responses. Do not add unnecessary abstractions or libraries such as MediatR and AutoMapper.
 
-## Домен
-Агрегат EmailMessage: Id (GUID v7), ClientId, IdempotencyKey, Subject, Body, IsHtml, MaxRetries, Status, AttemptCount, CreatedAt, SentAt, NextAttemptAt, получатели (To, Cc, Bcc), вложения, история попыток.
+## Domain
+The EmailMessage aggregate: Id (GUID v7), ClientId, IdempotencyKey, Subject, Body, IsHtml, MaxRetries, Status, AttemptCount, CreatedAt, SentAt, NextAttemptAt, recipients (To, Cc, Bcc), attachments, attempt history.
 
-Статусы: Pending, Processing, Sent, Failed.
+Statuses: Pending, Processing, Sent, Failed.
 
-Правила:
-- Тема обязательна, до 500 символов, без управляющих символов. Текст обязателен. Файлы необязательны.
-- Нужен хотя бы один получатель To, всего не больше 100. Повтор адреса убирается, приоритет To, затем Cc, Bcc.
-- До 20 файлов, суммарно до 20 МБ. Пустой файл отклоняется, от пути остаётся только имя файла.
-- Idempotency-Key от 1 до 100 символов.
-- MaxRetries от 0 до 20: число повторов ПОСЛЕ первой попытки. Если не задано, берётся значение из настроек (3).
-- Пауза между попытками удваивается от начальной до максимальной.
-- Попытка, прерванная падением сервиса, тоже расходует лимит.
+Rules:
+- The subject is required, up to 500 characters, without control characters. The body is required. Files are optional.
+- At least one To recipient is required, 100 recipients in total at most. Duplicate addresses are removed; To takes priority, then Cc, then Bcc.
+- Up to 20 files, up to 20 MB in total. An empty file is rejected; only the file name is kept from a path.
+- Idempotency-Key: 1 to 100 characters.
+- MaxRetries: 0 to 20, the number of retries AFTER the first attempt. If omitted, the value from the settings is used (3).
+- The delay between attempts doubles from the initial value up to the maximum.
+- An attempt interrupted by a service crash also counts towards the limit.
 
-Нарушение правила: DomainException, API возвращает 400.
+A rule violation throws DomainException, and the API returns 400.
 
-## Доставка
-- Очередь хранится в базе. BackgroundService выбирает письма, которым пора отправляться, и обрабатывает их параллельно пачками.
-- Сервис должен безопасно работать в нескольких экземплярах: оптимистическая блокировка через rowversion, попытка сохраняется до отправки, у неё есть срок аренды (AttemptLease).
-- Гарантия "как минимум один раз", Message-ID одинаков для всех попыток.
-- У отправки есть таймаут. При остановке сервиса начатая отправка завершается.
-- Сбой на одном письме не останавливает остальные.
-- Если сервер отклонил хотя бы одного получателя, письмо не уходит никому. Ошибка при закрытии соединения после успешной отправки не должна вызывать повтор.
-- Вход на SMTP: если сервер поддерживает PLAIN, не пробуй LOGIN. Иначе Gmail закрывает соединение и настоящая причина (535) теряется.
+## Delivery
+- The queue is stored in the database. A BackgroundService selects emails that are due and processes them in parallel batches.
+- The service must work safely in several instances: optimistic concurrency with rowversion, the attempt is saved before sending and has a lease period (AttemptLease).
+- The guarantee is "at least once"; the Message-ID is the same for all attempts.
+- Sending has a timeout. When the service stops, a delivery in progress is allowed to finish.
+- A failure on one email does not stop the others.
+- If the server rejects at least one recipient, nobody receives the email. An error while closing the connection after a successful send must not cause a retry.
+- SMTP login: if the server supports PLAIN, do not try LOGIN. Otherwise Gmail closes the connection and the actual reason (535) is lost.
 
-## База данных
-- Таблицы EmailMessages, EmailRecipients, EmailAttachments, EmailDeliveryAttempts, перечисления хранятся строками.
-- Индекс (Status, NextAttemptAt). Уникальный индекс (ClientId, IdempotencyKey) для непустых ключей.
-- Содержимое файлов загружается только при отправке, но не при выборке очереди и запросе статуса.
-- Миграции EF Core. Автоматически при запуске применяются только в Development.
+## Database
+- Tables EmailMessages, EmailRecipients, EmailAttachments, EmailDeliveryAttempts; enums are stored as strings.
+- Index (Status, NextAttemptAt). Unique index (ClientId, IdempotencyKey) for non-empty keys.
+- File contents are loaded only for sending, not when selecting the queue or requesting the status.
+- EF Core migrations. They are applied automatically on startup only in Development.
 
 ## API
-- POST /connect/token: OAuth 2.0 client credentials. Данные клиента в заголовке Basic или в полях формы. Ошибки по RFC 6749: invalid_client, invalid_scope, unsupported_grant_type.
-- POST /api/v1/emails, право emails.send: ЕДИНСТВЕННЫЙ метод отправки, multipart/form-data, файлы необязательны, их можно выбрать прямо в Swagger. Пустые Cc и Bcc игнорируются. Ответ 202 с id и заголовком Location. Необязательный заголовок Idempotency-Key защищает от дублей, в том числе при параллельных запросах.
-- GET /api/v1/emails/{id}, право emails.read: статус, получатели, вложения (имя, тип, размер) и история попыток. Чужое письмо: 404.
-- Все ошибки методов /api/v1/emails, включая 401, 403, 404, 415 и 500, возвращаются как ProblemDetails с типом application/problem+json. Внутренние детали не раскрываются. Не ставь [Produces] на контроллер: он подменяет тип ответа у ошибок.
+- POST /connect/token: OAuth 2.0 client credentials. Client credentials are passed in the Basic header or in form fields. Errors follow RFC 6749: invalid_client, invalid_scope, unsupported_grant_type.
+- POST /api/v1/emails, scope emails.send: the ONLY sending method, multipart/form-data; files are optional and can be selected directly in Swagger. Empty Cc and Bcc are ignored. The response is 202 with the id and a Location header. The optional Idempotency-Key header protects against duplicates, including with concurrent requests.
+- GET /api/v1/emails/{id}, scope emails.read: status, recipients, attachments (name, type, size) and attempt history. An email of another service gives 404.
+- All errors of the /api/v1/emails methods, including 401, 403, 404, 415 and 500, are returned as ProblemDetails with the application/problem+json type. Internal details are not revealed. Do not put [Produces] on the controller: it replaces the content type of errors.
 
-## Авторизация между сервисами
-- JWT (HS256), который выпускает сам сервис. Проверяются подпись, издатель, получатель и срок.
-- Клиенты заданы в настройках: ClientId, SHA-256 секрета, список прав. Сами секреты не хранятся, сравнение за постоянное время.
-- По умолчанию все адреса требуют токен. Исключения: выдача токена, health и Swagger в Development.
-- Для разработки создай клиента demo-service, его секрет положи в .http-файл с примерами запросов.
+## Service-to-service authorization
+- JWT (HS256) issued by the service itself. The signature, issuer, audience and lifetime are validated.
+- Clients are defined in the settings: ClientId, SHA-256 of the secret, list of scopes. The secrets themselves are not stored; comparison is done in constant time.
+- By default all endpoints require a token. Exceptions: token issuing, health, and Swagger in Development.
+- For development, create a demo-service client and put its secret in an .http file with sample requests.
 
-## Настройки
-Модели и секции: DatabaseOptions (Database), SwaggerOptions (Swagger), HealthUiOptions (HealthUi), ResourceHealthOptions (ResourceHealth), ServiceAuthOptions (ServiceAuth), EmailDeliveryOptions (EmailDelivery), SmtpOptions (Smtp).
-- При неверных настройках сервис не запускается и называет причину. AttemptLease должен быть не меньше двух SendTimeout.
-- Значения EmailDelivery: DefaultMaxRetries 3, InitialRetryDelay 1 минута (в Development 10 секунд), MaxRetryDelay 1 час, SendTimeout 1 минута, AttemptLease 5 минут, PollingInterval 5 секунд, BatchSize 20, MaxParallelism 4.
-- В Development почта идёт через Gmail: smtp.gmail.com, порт 587, StartTls, адрес <GMAIL_ADDRESS>.
-- Пароли и ключи не записывай в appsettings: только user-secrets или переменные окружения. Исключение: тестовые ключ подписи и demo-клиент для Development.
+## Settings
+Models and sections: DatabaseOptions (Database), SwaggerOptions (Swagger), HealthUiOptions (HealthUi), ResourceHealthOptions (ResourceHealth), ServiceAuthOptions (ServiceAuth), EmailDeliveryOptions (EmailDelivery), SmtpOptions (Smtp).
+- With invalid settings the service does not start and states the reason. AttemptLease must be at least twice SendTimeout.
+- EmailDelivery values: DefaultMaxRetries 3, InitialRetryDelay 1 minute (10 seconds in Development), MaxRetryDelay 1 hour, SendTimeout 1 minute, AttemptLease 5 minutes, PollingInterval 5 seconds, BatchSize 20, MaxParallelism 4.
+- In Development, mail goes through Gmail: smtp.gmail.com, port 587, StartTls, address <GMAIL_ADDRESS>.
+- Do not write passwords and keys to appsettings: use only user-secrets or environment variables. Exception: the sample signing key and the demo client for Development.
 
-## Логи
-Serilog в консоль и в файл (новый каждый день или после 100 МБ, хранить 14). По умолчанию только ошибки: письмо окончательно не доставлено, ответы 5xx, внутренние сбои. Промежуточные неудачи: Warning. Собственный шум EF Core отключи, но сбои базы должны попадать в лог. Тексты писем, вложения, токены и секреты не логируются. Консоль в UTF-8.
+## Logs
+Serilog to the console and to a file (a new one every day or after 100 MB, keep 14). Only errors by default: an email finally not delivered, 5xx responses, internal failures. Intermediate failures are Warning. Disable EF Core's own noise, but database failures must reach the log. Email texts, attachments, tokens and secrets are not logged. The console uses UTF-8.
 
-## Проверки состояния
-- /health/live: процесс отвечает, зависимости не проверяются.
-- /health/ready: база данных.
-- /health: база, SMTP (только соединение, без входа), процессор, память, диски.
-- Недоступная база: Unhealthy, 503. Проблемы с SMTP и ресурсами: Degraded, 200.
-- Пороги в настройках: процессор 90%, память 90%, свободно на диске не меньше 10%. Процессор измеряется за одну секунду, показывай общую загрузку и долю сервиса. Поддержи Windows и Linux.
-- Страница /health-ui (HealthChecks UI, история в памяти), включена только в Development.
-- Адреса открыты без токена, тексты исключений не отдаются.
+## Health checks
+- /health/live: the process responds; dependencies are not checked.
+- /health/ready: the database.
+- /health: the database, SMTP (connection only, no login), CPU, memory, disks.
+- An unavailable database gives Unhealthy, 503. SMTP and resource problems give Degraded, 200.
+- Thresholds are configurable: CPU 90%, memory 90%, at least 10% free disk space. CPU is measured over one second; show the total load and the share of the service. Support Windows and Linux.
+- The /health-ui page (HealthChecks UI, history in memory) is enabled only in Development.
+- The endpoints are open without a token; exception texts are not returned.
 
 ## Swagger
-Включён только в Development. Авторизация через OAuth2 прямо на странице. Описания берутся из XML-комментариев Api и Presentation. Примеры в форме должны давать рабочий запрос, а не "string".
+Enabled only in Development. OAuth2 authorization directly on the page. Descriptions come from the XML comments of Api and Presentation. The examples in the form must produce a working request, not "string".
 
-## Тесты
-Без базы и без реальной почты:
-- домен: повторы, паузы, прерванные попытки, проверки полей;
-- обработчики: идемпотентность, ошибки и зависание отправки, конкуренция экземпляров;
-- SMTP: на маленьком сервере внутри теста, включая скрытую копию, отказ получателя и отказ входа;
-- API через WebApplicationFactory с хранилищем в памяти: токен, права, просроченный и поддельный токен, отправка с файлами, коды и формат ошибок.
+## Tests
+Without a database and without real mail:
+- domain: retries, delays, interrupted attempts, field validation;
+- handlers: idempotency, sending errors and hangs, competing instances;
+- SMTP: against a small server inside the test, including blind carbon copy, a rejected recipient and a rejected login;
+- API through WebApplicationFactory with an in-memory store: token, scopes, expired and forged tokens, sending with files, error codes and format.
 
 ## README
-Структура, запуск, подключение к базе, настройка Gmail (пароль приложения), API с примером curl, повторы, health, логи, добавление клиента, рабочая среда, тесты.
+Structure, running, database connection, Gmail setup (app password), API with a curl example, retries, health, logs, adding a client, production, tests.
 
-## Как работать
-1. Сначала покажи короткий план. Спрашивай, только если без ответа нельзя продолжить.
-2. Код простой и современный. Комментарии только там, где неочевидна причина.
-3. Проверь результат на деле: сборка без предупреждений, все тесты, запуск сервиса, отправка на тестовый SMTP-сервер, повторы, два экземпляра одновременно, выбор файла в Swagger.
-4. Для проверок используй отдельную временную базу и потом удали её. Реальные письма не отправляй.
-5. В конце кратко напиши, что сделано, что проверено и что не проверено.
+## How to work
+1. First show a short plan. Ask questions only if you cannot continue without an answer.
+2. Keep the code simple and modern. Add comments only where the reason is not obvious.
+3. Verify the result in practice: a build without warnings, all tests, running the service, sending to a test SMTP server, retries, two instances at once, selecting a file in Swagger.
+4. Use a separate temporary database for checks and delete it afterwards. Do not send real emails.
+5. At the end, briefly state what was done, what was verified and what was not.
