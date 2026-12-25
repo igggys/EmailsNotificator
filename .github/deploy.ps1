@@ -3,7 +3,9 @@
 param(
     [Parameter(Mandatory)] [string] $Source,
     [Parameter(Mandatory)] [string] $Site,
-    [string] $ServiceUrl = "https://$Site.siteasp.net:8172/msdeploy.axd?site=$Site"
+    [string] $ServiceUrl = "https://$Site.siteasp.net:8172/msdeploy.axd?site=$Site",
+    [int] $Attempts = 8,
+    [int] $DelaySeconds = 15
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,5 +33,12 @@ $arguments = @(
     '-retryInterval:3000'
 )
 
-& $msdeploy $arguments
-if ($LASTEXITCODE -ne 0) { throw "Web Deploy failed with exit code $LASTEXITCODE." }
+# The application may need time to stop and keeps its files locked until then, so a failed upload is repeated.
+# Giving up too early would leave the site stopped.
+foreach ($attempt in 1..$Attempts) {
+    & $msdeploy $arguments
+    if ($LASTEXITCODE -eq 0) { return }
+    Write-Host "Upload attempt $attempt of $Attempts failed with exit code $LASTEXITCODE."
+    if ($attempt -lt $Attempts) { Start-Sleep -Seconds $DelaySeconds }
+}
+throw 'Web Deploy failed. The site may be stopped: run the deployment again.'
