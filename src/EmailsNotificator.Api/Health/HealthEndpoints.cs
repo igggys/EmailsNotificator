@@ -18,7 +18,7 @@ public static class HealthEndpoints
 
     extension(IEndpointRouteBuilder endpoints)
     {
-        /// <summary>Endpoints for monitoring and the orchestrator; no token required.</summary>
+        /// <summary>Endpoints for monitoring and the orchestrator; no credentials required.</summary>
         public void MapHealthEndpoints()
         {
             // All checks. An SMTP failure or low CPU, memory or disk resources give Degraded with code 200: emails are still accepted.
@@ -31,7 +31,7 @@ public static class HealthEndpoints
             endpoints.Map($"{BasePath}/ready", check => check.Tags.Contains(DependencyInjection.ReadyTag));
         }
 
-        /// <summary>Open without a token: a browser cannot send one when following a regular link.</summary>
+        /// <summary>Open without credentials: a browser cannot send them when following a regular link.</summary>
         public void MapHealthUi() =>
             endpoints.MapHealthChecksUI(options =>
             {
@@ -42,7 +42,7 @@ public static class HealthEndpoints
                 options.PageTitle = "EmailsNotificator — status";
             }).AllowAnonymous();
 
-        // HealthChecks UI format. The endpoints are open without a token, so exception texts are not returned.
+        // HealthChecks UI format. The endpoints are open without credentials, so exception texts are not returned.
         private void Map(string path, Func<HealthCheckRegistration, bool> predicate) =>
             endpoints.MapHealthChecks(path, new HealthCheckOptions
             {

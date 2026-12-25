@@ -1,19 +1,12 @@
 # For local development only: the demo-service client from appsettings.Development.json
 @host = http://localhost:5180
-@clientId = demo-service
-@clientSecret = dev-740b8137b7da6f872f6de994340efddf8eb0921a
+# Base64 of "ClientId:secret", here demo-service:dev-740b8137b7da6f872f6de994340efddf8eb0921a
+@credentials = ZGVtby1zZXJ2aWNlOmRldi03NDBiODEzN2I3ZGE2Zjg3MmY2ZGU5OTQzNDBlZmRkZjhlYjA5MjFh
 
-### 1. Token
-# @name token
-POST {{host}}/connect/token
-Content-Type: application/x-www-form-urlencoded
-
-grant_type=client_credentials&client_id={{clientId}}&client_secret={{clientSecret}}
-
-### 2. Send an email with a file
+### 1. Send an email with a file
 # @name send
 POST {{host}}/api/v1/emails
-Authorization: Bearer {{token.response.body.$.access_token}}
+Authorization: Basic {{credentials}}
 Idempotency-Key: demo-1
 Content-Type: multipart/form-data; boundary=demo-boundary
 
@@ -40,6 +33,6 @@ Content-Type: text/plain
 Hello!
 --demo-boundary--
 
-### 3. Status
+### 2. Status
 GET {{host}}/api/v1/emails/{{send.response.body.$.id}}
-Authorization: Bearer {{token.response.body.$.access_token}}
+Authorization: Basic {{credentials}}

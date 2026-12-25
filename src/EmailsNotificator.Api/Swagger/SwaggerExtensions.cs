@@ -6,8 +6,6 @@ namespace EmailsNotificator.Api.Swagger;
 
 public static class SwaggerExtensions
 {
-    private const string SchemeName = "oauth2";
-
     extension(IServiceCollection services)
     {
         public IServiceCollection AddSwagger() => services.AddSwaggerGen(options =>
@@ -22,27 +20,16 @@ public static class SwaggerExtensions
             options.IncludeXmlComments(typeof(SwaggerExtensions).Assembly, includeControllerXmlComments: true);
             options.IncludeXmlComments(typeof(EmailResponse).Assembly);
 
-            options.AddSecurityDefinition(SchemeName, new OpenApiSecurityScheme
+            options.AddSecurityDefinition(BasicAuthenticationHandler.SchemeName, new OpenApiSecurityScheme
             {
-                Type = SecuritySchemeType.OAuth2,
-                Description = "Enter the client_id and client_secret of the service and select the required scopes.",
-                Flows = new OpenApiOAuthFlows
-                {
-                    ClientCredentials = new OpenApiOAuthFlow
-                    {
-                        TokenUrl = new Uri("/connect/token", UriKind.Relative),
-                        Scopes = new Dictionary<string, string>
-                        {
-                            [AuthScopes.Send] = "Send emails",
-                            [AuthScopes.Read] = "View status"
-                        }
-                    }
-                }
+                Type = SecuritySchemeType.Http,
+                Scheme = "basic",
+                Description = "Username is the ClientId of the service, password is its secret."
             });
 
             options.AddSecurityRequirement(document => new OpenApiSecurityRequirement
             {
-                [new OpenApiSecuritySchemeReference(SchemeName, document)] = [.. AuthScopes.All]
+                [new OpenApiSecuritySchemeReference(BasicAuthenticationHandler.SchemeName, document)] = []
             });
         });
     }

@@ -57,16 +57,16 @@ User-secrets are read only in Development. Gmail limits the number of emails per
 
 | Method | Purpose | Scope |
 |---|---|---|
-| `POST /connect/token` | Get a token (OAuth 2.0 client credentials) | — |
 | `POST /api/v1/emails` | Accept an email, `multipart/form-data`, files are optional | `emails.send` |
 | `GET /api/v1/emails/{id}` | Status and attempt history | `emails.read` |
 
-Example call from another service (repeat the field for several recipients or files):
+The calling service sends its `ClientId` and secret with every request in the standard `Authorization: Basic` header; one request is enough to send an email. Example (repeat the field for several recipients or files):
 
 ```powershell
-curl.exe http://localhost:5180/api/v1/emails -H "Authorization: Bearer <token>" -F "To=user@example.com" -F "Subject=Report" -F "Body=The file is attached" -F "Attachments=@report.pdf;type=application/pdf"
+curl.exe http://localhost:5180/api/v1/emails -u "<ClientId>:<secret>" -F "To=user@example.com" -F "Subject=Report" -F "Body=The file is attached" -F "Attachments=@report.pdf;type=application/pdf"
 ```
 
+- Errors: `400` invalid data, `401` missing or wrong credentials, `403` the scope is not granted to the service.
 - A `202` response means "accepted", not "delivered". Statuses: `Pending`, `Processing`, `Sent`, `Failed`.
 - `Sent` means that the SMTP server has accepted the email. The service does not track later bounces.
 - A service can see only its own emails.
@@ -81,7 +81,7 @@ Several instances can run at once: each email is taken by only one of them. If a
 
 ## Health checks
 
-No token is required; the response is JSON. Code `200` means everything is fine or `Degraded`, `503` means `Unhealthy`.
+No credentials are required; the response is JSON. Code `200` means everything is fine or `Degraded`, `503` means `Unhealthy`.
 
 | Address | What it checks | Purpose |
 |---|---|---|
@@ -91,9 +91,9 @@ No token is required; the response is JSON. Code `200` means everything is fine 
 
 An unavailable SMTP server gives `Degraded` rather than `Unhealthy`: emails are accepted and wait to be sent. Only the SMTP connection is checked, not the login and password. Each check is limited to 5 seconds.
 
-CPU, memory and disks give `Degraded` if the CPU load is above `ResourceHealth:MaxCpuUsedPercent` (90%), more than `ResourceHealth:MaxMemoryUsedPercent` (90%) of the machine's memory is used, or any local disk has less than `ResourceHealth:MinDiskFreePercent` (10%) free. The CPU load is averaged over one second, so `/health` takes at least a second to respond, and a short spike may briefly give `Degraded`. The machine running the service is checked, not the database server. These figures are visible in `/health` without a token: if the address is accessible from outside, restrict it at the network level.
+CPU, memory and disks give `Degraded` if the CPU load is above `ResourceHealth:MaxCpuUsedPercent` (90%), more than `ResourceHealth:MaxMemoryUsedPercent` (90%) of the machine's memory is used, or any local disk has less than `ResourceHealth:MinDiskFreePercent` (10%) free. The CPU load is averaged over one second, so `/health` takes at least a second to respond, and a short spike may briefly give `Degraded`. The machine running the service is checked, not the database server. These figures are visible in `/health` without credentials: if the address is accessible from outside, restrict it at the network level.
 
-Status and history page: `/health-ui` (HealthChecks UI). It polls `/health` every 30 seconds and keeps the history in memory until a restart. The polled addresses are set in the `HealthChecksUI` section, where other services can be added too. The page is open without a token, so it is disabled outside Development (`HealthUi:Enabled`); if you enable it, restrict it at the network level.
+Status and history page: `/health-ui` (HealthChecks UI). It polls `/health` every 30 seconds and keeps the history in memory until a restart. The polled addresses are set in the `HealthChecksUI` section, where other services can be added too. The page is open without credentials, so it is disabled outside Development (`HealthUi:Enabled`); if you enable it, restrict it at the network level.
 
 ## Logs
 
@@ -105,7 +105,7 @@ EF Core's own messages are disabled: it also logs expected `Idempotency-Key` con
 
 The path is relative to the working directory of the process. On a server, set an absolute one: `Serilog__WriteTo__File__Args__path`.
 
-Email texts, attachments, tokens and secrets are not logged. SMTP server error responses are logged and may contain the recipient's address.
+Email texts, attachments and secrets are not logged. SMTP server error responses are logged and may contain the recipient's address.
 
 ## Adding a client service
 
@@ -119,9 +119,9 @@ Add the hash to `ServiceAuth:Clients` together with `ClientId` and `Scopes`, and
 
 ## Production
 
-- Set `ConnectionStrings__EmailsDb`, `ServiceAuth__SigningKey` (Base64, at least 32 bytes), the clients and `Smtp__*`. The service does not start without the required settings.
+- Set `ConnectionStrings__EmailsDb`, the clients (`ServiceAuth__Clients__*`) and `Smtp__*`. The service does not start without the required settings.
 - Swagger, the status page and automatic migration are disabled (`Swagger:Enabled`, `HealthUi:Enabled`, `Database:MigrateOnStartup`). Apply migrations as a separate step before startup: automatic migration may fail when several instances start for the first time simultaneously.
-- Send tokens and secrets over HTTPS only.
+- Call the service over HTTPS only: the secret is sent with every request.
 
 ```powershell
 dotnet ef database update --context EmailsDbContext --project src/EmailsNotificator.Infrastructure --startup-project src/EmailsNotificator.Api
@@ -137,7 +137,6 @@ dotnet ef database update --context EmailsDbContext --project src/EmailsNotifica
 | Variable | Value |
 |---|---|
 | `ConnectionStrings__EmailsDb` | The **Local access** connection string from the control panel |
-| `ServiceAuth__SigningKey` | Random Base64 key, at least 32 bytes |
 | `ServiceAuth__Clients__0__ClientId` | Name of the calling service |
 | `ServiceAuth__Clients__0__SecretHash` | Hash of its secret (see "Adding a client service") |
 | `ServiceAuth__Clients__0__Scopes__0` | `emails.send` |

@@ -1,10 +1,8 @@
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using EmailsNotificator.Application.Abstractions;
 using EmailsNotificator.Domain.Emails;
-using EmailsNotificator.Presentation.Auth;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -33,7 +31,6 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Database:MigrateOnStartup", "false");
         builder.UseSetting("Smtp:FromAddress", "noreply@example.com");
         builder.UseSetting("Serilog:MinimumLevel:Default", "Fatal");
-        builder.UseSetting("ServiceAuth:SigningKey", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
         AddClient(0, FullClient, "emails.send", "emails.read");
         AddClient(1, SendOnlyClient, "emails.send");
         AddClient(2, ReadOnlyClient, "emails.read");
@@ -57,28 +54,15 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         }
     }
 
-    public async Task<HttpClient> CreateAuthorizedClientAsync(string clientId = FullClient)
+    public HttpClient CreateAuthorizedClient(string clientId = FullClient)
     {
         var client = CreateClient();
-        using var response = await client.PostAsync("/connect/token", TokenForm(clientId, Secret));
-        response.EnsureSuccessStatusCode();
-        var token = await response.Content.ReadFromJsonAsync<TokenResponse>();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token!.AccessToken);
+        client.DefaultRequestHeaders.Authorization = BasicHeader($"{clientId}:{Secret}");
         return client;
     }
 
-    public static FormUrlEncodedContent TokenForm(
-        string? clientId, string? secret, string? scope = null, string grantType = "client_credentials")
-    {
-        var fields = new Dictionary<string, string> { ["grant_type"] = grantType };
-        if (clientId is not null)
-            fields["client_id"] = clientId;
-        if (secret is not null)
-            fields["client_secret"] = secret;
-        if (scope is not null)
-            fields["scope"] = scope;
-        return new FormUrlEncodedContent(fields);
-    }
+    public static AuthenticationHeaderValue BasicHeader(string credentials) =>
+        new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(credentials)));
 }
 
 /// <summary>All API tests share one running application and do not run in parallel.</summary>

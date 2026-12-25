@@ -1,9 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
-using EmailsNotificator.Api.Auth;
+using System.Text;
 using EmailsNotificator.Options;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 
 namespace EmailsNotificator.Tests.Api;
 
@@ -13,7 +11,7 @@ public class AuthorizationTests(ApiFactory api)
     private static readonly string StatusUrl = $"/api/v1/emails/{Guid.NewGuid()}";
 
     [Fact]
-    public async Task Requests_without_token_are_rejected()
+    public async Task Requests_without_credentials_are_rejected()
     {
         using var client = api.CreateClient();
 
@@ -22,9 +20,18 @@ public class AuthorizationTests(ApiFactory api)
     }
 
     [Fact]
+    public async Task Client_with_both_scopes_can_send_and_read()
+    {
+        using var client = api.CreateAuthorizedClient();
+
+        Assert.Equal(HttpStatusCode.Accepted, await SendAsync(client));
+        Assert.Equal(HttpStatusCode.NotFound, await ReadAsync(client));
+    }
+
+    [Fact]
     public async Task Send_scope_does_not_allow_reading()
     {
-        using var client = await api.CreateAuthorizedClientAsync(ApiFactory.SendOnlyClient);
+        using var client = api.CreateAuthorizedClient(ApiFactory.SendOnlyClient);
 
         Assert.Equal(HttpStatusCode.Accepted, await SendAsync(client));
         Assert.Equal(HttpStatusCode.Forbidden, await ReadAsync(client));
@@ -33,54 +40,58 @@ public class AuthorizationTests(ApiFactory api)
     [Fact]
     public async Task Read_scope_does_not_allow_sending()
     {
-        using var client = await api.CreateAuthorizedClientAsync(ApiFactory.ReadOnlyClient);
+        using var client = api.CreateAuthorizedClient(ApiFactory.ReadOnlyClient);
 
         Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(client));
         Assert.Equal(HttpStatusCode.NotFound, await ReadAsync(client));
     }
 
-    // Proves that the tokens below are rejected for the stated reason and not because of how they are built.
-    [Fact]
-    public async Task Correctly_issued_token_is_accepted() =>
-        Assert.Equal(HttpStatusCode.NotFound, await ReadWithTokenAsync(_ => { }, TimeSpan.Zero));
+    [Theory]
+    [InlineData(ApiFactory.FullClient + ":wrong")]
+    [InlineData(ApiFactory.FullClient + ":")]
+    [InlineData(ApiFactory.FullClient)]
+    [InlineData("unknown:" + ApiFactory.Secret)]
+    [InlineData(":" + ApiFactory.Secret)]
+    [InlineData("")]
+    public async Task Invalid_credentials_are_rejected(string credentials) =>
+        await AssertRejectedAsync(ApiFactory.BasicHeader(credentials));
+
+    [Theory]
+    [InlineData("Basic", null)]
+    [InlineData("Basic", "not-base64!")]
+    [InlineData("Bearer", "token")]
+    public async Task Malformed_header_is_rejected(string scheme, string? parameter) =>
+        await AssertRejectedAsync(new AuthenticationHeaderValue(scheme, parameter));
 
     [Fact]
-    public async Task Expired_token_is_rejected() =>
-        Assert.Equal(HttpStatusCode.Unauthorized, await ReadWithTokenAsync(_ => { }, TimeSpan.FromHours(-2)));
+    public async Task Correct_credentials_in_another_scheme_are_rejected() =>
+        await AssertRejectedAsync(new AuthenticationHeaderValue(
+            "Bearer", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{ApiFactory.FullClient}:{ApiFactory.Secret}"))));
 
-    [Fact]
-    public async Task Token_signed_with_another_key_is_rejected() =>
-        Assert.Equal(HttpStatusCode.Unauthorized, await ReadWithTokenAsync(
-            settings => settings.SigningKey = Convert.ToBase64String(new byte[32]), TimeSpan.Zero));
-
-    [Fact]
-    public async Task Token_for_another_audience_is_rejected() =>
-        Assert.Equal(HttpStatusCode.Unauthorized, await ReadWithTokenAsync(
-            settings => settings.Audience = "another-api", TimeSpan.Zero));
-
-    [Fact]
-    public async Task Token_from_another_issuer_is_rejected() =>
-        Assert.Equal(HttpStatusCode.Unauthorized, await ReadWithTokenAsync(
-            settings => settings.Issuer = "another-issuer", TimeSpan.Zero));
-
-    private async Task<HttpStatusCode> ReadWithTokenAsync(Action<ServiceAuthOptions> change, TimeSpan clockShift)
+    [Theory]
+    [InlineData("service", true)]
+    [InlineData("with:colon", false)]
+    [InlineData("", false)]
+    public void Client_id_must_fit_the_basic_header(string clientId, bool valid)
     {
-        var actual = api.Services.GetRequiredService<IOptions<ServiceAuthOptions>>().Value;
         var settings = new ServiceAuthOptions
         {
-            Issuer = actual.Issuer,
-            Audience = actual.Audience,
-            SigningKey = actual.SigningKey,
-            TokenLifetimeMinutes = actual.TokenLifetimeMinutes
+            Clients = [new ServiceClient { ClientId = clientId, SecretHash = new string('a', 64) }]
         };
-        change(settings);
 
-        var issuer = new TokenIssuer(new OptionsWrapper<ServiceAuthOptions>(settings), new ShiftedTime(clockShift));
-        var (token, _) = issuer.Issue(new ServiceClient { ClientId = ApiFactory.FullClient }, AuthScopes.All);
+        Assert.Equal(valid, !settings.Validate(new(settings)).Any());
+    }
 
+    private async Task AssertRejectedAsync(AuthenticationHeaderValue header)
+    {
         using var client = api.CreateClient();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return await ReadAsync(client);
+        client.DefaultRequestHeaders.Authorization = header;
+
+        using var response = await client.GetAsync(StatusUrl);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("Basic", Assert.Single(response.Headers.WwwAuthenticate).Scheme);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
     }
 
     private static async Task<HttpStatusCode> SendAsync(HttpClient client)
@@ -93,10 +104,5 @@ public class AuthorizationTests(ApiFactory api)
     {
         using var response = await client.GetAsync(StatusUrl);
         return response.StatusCode;
-    }
-
-    private sealed class ShiftedTime(TimeSpan shift) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + shift;
     }
 }

@@ -51,7 +51,7 @@ try
     if (database.MigrateOnStartup)
         await app.Services.MigrateDatabaseAsync();
 
-    // One entry per request. Bodies and headers are not logged: they contain emails, secrets and tokens.
+    // One entry per request. Bodies and headers are not logged: they contain emails and secrets.
     app.UseSerilogRequestLogging(options =>
     {
         options.MessageTemplate =

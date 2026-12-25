@@ -3,7 +3,7 @@ You are a Senior C# developer. Create an enterprise solution named EmailsNotific
 All text in the project (comments, messages, logs, Swagger, tests, README) must be in English. Communicate with me in Russian.
 
 ## Technologies
-- .NET 10, C# 14, ASP.NET Core with controllers, EF Core 10 (SQL Server), MailKit, Serilog, Swashbuckle, JWT Bearer, AspNetCore.HealthChecks.UI, xUnit, Microsoft.AspNetCore.Mvc.Testing.
+- .NET 10, C# 14, ASP.NET Core with controllers, EF Core 10 (SQL Server), MailKit, Serilog, Swashbuckle, AspNetCore.HealthChecks.UI, xUnit, Microsoft.AspNetCore.Mvc.Testing.
 - SQL Server: <SQL_SERVER>, database EmailsNotificatorDb, Windows authentication. A database with this name may already exist: check for it and do not change data that is not yours.
 - Solution format: .slnx. Shared settings go in Directory.Build.props: nullable, implicit usings, TreatWarningsAsErrors. Package versions go in Directory.Packages.props, with transitive pinning. There must be no packages with known vulnerabilities.
 - Add the shared files from the root to the solution in a Solution Items folder.
@@ -54,15 +54,14 @@ A rule violation throws DomainException, and the API returns 400.
 - EF Core migrations. They are applied automatically on startup only in Development.
 
 ## API
-- POST /connect/token: OAuth 2.0 client credentials. Client credentials are passed in the Basic header or in form fields. Errors follow RFC 6749: invalid_client, invalid_scope, unsupported_grant_type.
 - POST /api/v1/emails, scope emails.send: the ONLY sending method, multipart/form-data; files are optional and can be selected directly in Swagger. Empty Cc and Bcc are ignored. The response is 202 with the id and a Location header. The optional Idempotency-Key header protects against duplicates, including with concurrent requests.
 - GET /api/v1/emails/{id}, scope emails.read: status, recipients, attachments (name, type, size) and attempt history. An email of another service gives 404.
 - All errors of the /api/v1/emails methods, including 401, 403, 404, 415 and 500, are returned as ProblemDetails with the application/problem+json type. Internal details are not revealed. Do not put [Produces] on the controller: it replaces the content type of errors.
 
 ## Service-to-service authorization
-- JWT (HS256) issued by the service itself. The signature, issuer, audience and lifetime are validated.
+- HTTP Basic (RFC 7617): the calling service sends its ClientId and secret in the Authorization header of every request, so an email is sent with a single call. No tokens. Credentials are checked before the request body is read.
 - Clients are defined in the settings: ClientId, SHA-256 of the secret, list of scopes. The secrets themselves are not stored; comparison is done in constant time.
-- By default all endpoints require a token. Exceptions: token issuing, health, and Swagger in Development.
+- By default all endpoints require credentials. Exceptions: health and Swagger in Development.
 - For development, create a demo-service client and put its secret in an .http file with sample requests.
 
 ## Settings
@@ -70,10 +69,10 @@ Models and sections: DatabaseOptions (Database), SwaggerOptions (Swagger), Healt
 - With invalid settings the service does not start and states the reason. AttemptLease must be at least twice SendTimeout.
 - EmailDelivery values: DefaultMaxRetries 3, InitialRetryDelay 1 minute (10 seconds in Development), MaxRetryDelay 1 hour, SendTimeout 1 minute, AttemptLease 5 minutes, PollingInterval 5 seconds, BatchSize 20, MaxParallelism 4.
 - In Development, mail goes through Gmail: smtp.gmail.com, port 587, StartTls, address <GMAIL_ADDRESS>.
-- Do not write passwords and keys to appsettings: use only user-secrets or environment variables. Exception: the sample signing key and the demo client for Development.
+- Do not write passwords and keys to appsettings: use only user-secrets or environment variables. Exception: the demo client for Development.
 
 ## Logs
-Serilog to the console and to a file (a new one every day or after 100 MB, keep 14). Only errors by default: an email finally not delivered, 5xx responses, internal failures. Intermediate failures are Warning. Disable EF Core's own noise, but database failures must reach the log. Email texts, attachments, tokens and secrets are not logged. The console uses UTF-8.
+Serilog to the console and to a file (a new one every day or after 100 MB, keep 14). Only errors by default: an email finally not delivered, 5xx responses, internal failures. Intermediate failures are Warning. Disable EF Core's own noise, but database failures must reach the log. Email texts, attachments and secrets are not logged. The console uses UTF-8.
 
 ## Health checks
 - /health/live: the process responds; dependencies are not checked.
@@ -82,17 +81,17 @@ Serilog to the console and to a file (a new one every day or after 100 MB, keep 
 - An unavailable database gives Unhealthy, 503. SMTP and resource problems give Degraded, 200.
 - Thresholds are configurable: CPU 90%, memory 90%, at least 10% free disk space. CPU is measured over one second; show the total load and the share of the service. Support Windows and Linux.
 - The /health-ui page (HealthChecks UI, history in memory) is enabled only in Development.
-- The endpoints are open without a token; exception texts are not returned.
+- The endpoints are open without credentials; exception texts are not returned.
 
 ## Swagger
-Enabled only in Development. OAuth2 authorization directly on the page. Descriptions come from the XML comments of Api and Presentation. The examples in the form must produce a working request, not "string".
+Enabled only in Development. Basic authorization directly on the page. Descriptions come from the XML comments of Api and Presentation. The examples in the form must produce a working request, not "string".
 
 ## Tests
 Without a database and without real mail:
 - domain: retries, delays, interrupted attempts, field validation;
 - handlers: idempotency, sending errors and hangs, competing instances;
 - SMTP: against a small server inside the test, including blind carbon copy, a rejected recipient and a rejected login;
-- API through WebApplicationFactory with an in-memory store: token, scopes, expired and forged tokens, sending with files, error codes and format.
+- API through WebApplicationFactory with an in-memory store: scopes, missing, wrong and malformed credentials, sending with files, error codes and format.
 
 ## README
 Structure, running, database connection, Gmail setup (app password), API with a curl example, retries, health, logs, adding a client, production, tests.

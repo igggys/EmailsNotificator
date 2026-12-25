@@ -8,18 +8,15 @@ using Microsoft.AspNetCore.Mvc;
 namespace EmailsNotificator.Tests.Api;
 
 [Collection(ApiCollection.Name)]
-public class EmailsApiTests(ApiFactory api) : IAsyncLifetime
+public class EmailsApiTests(ApiFactory api) : IDisposable
 {
     private const string Url = "/api/v1/emails";
-    private HttpClient _client = null!;
+    private readonly HttpClient _client = api.CreateAuthorizedClient();
 
-    public async Task InitializeAsync() => _client = await api.CreateAuthorizedClientAsync();
-
-    public Task DisposeAsync()
+    public void Dispose()
     {
         api.Store.SaveError = null;
         _client.Dispose();
-        return Task.CompletedTask;
     }
 
     [Fact]
@@ -84,7 +81,7 @@ public class EmailsApiTests(ApiFactory api) : IAsyncLifetime
     [Fact]
     public async Task Email_of_another_service_is_not_found()
     {
-        using var other = await api.CreateAuthorizedClientAsync(ApiFactory.SendOnlyClient);
+        using var other = api.CreateAuthorizedClient(ApiFactory.SendOnlyClient);
         using var accepted = await other.PostAsync(Url, new EmailForm().Build());
         var id = (await accepted.Content.ReadFromJsonAsync<EmailAcceptedResponse>())!.Id;
 
